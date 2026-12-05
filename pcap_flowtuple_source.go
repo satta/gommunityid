@@ -1,7 +1,10 @@
 package gommunityid
 
 import (
+	"bufio"
 	"context"
+	"encoding/binary"
+	"io"
 	"net"
 	"os"
 
@@ -17,7 +20,78 @@ type PcapFlowTuple struct {
 	Metadata  *gopacket.PacketMetadata
 }
 
-// PcapFlowTupleSource returns, for a given pcap file name, a channel
+// pcapngMagic is the block type of a pcapng Section Header Block, which
+// every pcapng file starts with. It is a palindrome, so byte order does not
+// matter.
+const pcapngMagic = 0x0A0D0D0A
+
+// packetReader reads raw packets from a pcap or pcapng file and knows which
+// link type each of them has.
+type packetReader interface {
+	ReadPacketData() ([]byte, gopacket.CaptureInfo, error)
+	LinkType(ci gopacket.CaptureInfo) layers.LinkType
+}
+
+type pcapReader struct {
+	*pcapgo.Reader
+}
+
+func (r pcapReader) LinkType(gopacket.CaptureInfo) layers.LinkType {
+	return r.Reader.LinkType()
+}
+
+type pcapngReader struct {
+	*pcapgo.NgReader
+}
+
+// LinkType returns the link type of the interface the packet was captured
+// on, as pcapng files may contain packets from multiple interfaces with
+// different link types.
+func (r pcapngReader) LinkType(ci gopacket.CaptureInfo) layers.LinkType {
+	if iface, err := r.NgReader.Interface(ci.InterfaceIndex); err == nil {
+		return iface.LinkType
+	}
+	return r.NgReader.LinkType()
+}
+
+// newPacketReader detects whether r contains a pcap or pcapng file and
+// returns a matching reader.
+func newPacketReader(r io.Reader) (packetReader, error) {
+	br := bufio.NewReader(r)
+	magic, err := br.Peek(4)
+	if err != nil {
+		return nil, err
+	}
+	if binary.BigEndian.Uint32(magic) == pcapngMagic {
+		ngr, err := pcapgo.NewNgReader(br, pcapgo.DefaultNgReaderOptions)
+		if err != nil {
+			return nil, err
+		}
+		return pcapngReader{ngr}, nil
+	}
+	pr, err := pcapgo.NewReader(br)
+	if err != nil {
+		return nil, err
+	}
+	return pcapReader{pr}, nil
+}
+
+// readPacket reads and decodes the next packet from r.
+func readPacket(r packetReader) (gopacket.Packet, error) {
+	data, ci, err := r.ReadPacketData()
+	if err != nil {
+		return nil, err
+	}
+	// Both pcapgo readers return a freshly allocated buffer per packet,
+	// so it is safe for the decoded packet to reference it.
+	packet := gopacket.NewPacket(data, r.LinkType(ci), gopacket.NoCopy)
+	m := packet.Metadata()
+	m.CaptureInfo = ci
+	m.Truncated = m.Truncated || ci.CaptureLength < ci.Length
+	return packet, nil
+}
+
+// PcapFlowTupleSource returns, for a given pcap or pcapng file name, a channel
 // delivering PcapFlowTuples for each packet in the file. If the file
 // cannot be read for some reason, an error is returned as well
 // accordingly.
@@ -38,18 +112,17 @@ func PcapFlowTupleSourceContext(ctx context.Context, file string) (<-chan PcapFl
 	if err != nil {
 		return nil, err
 	}
-	handle, err := pcapgo.NewReader(f)
+	reader, err := newPacketReader(f)
 	if err != nil {
 		f.Close()
 		return nil, err
 	}
-	packetSource := gopacket.NewPacketSource(handle, handle.LinkType())
 	outChan := make(chan PcapFlowTuple, 64)
 	go func() {
 		defer close(outChan)
 		defer f.Close()
 		for {
-			packet, err := packetSource.NextPacket()
+			packet, err := readPacket(reader)
 			if err != nil {
 				// io.EOF at the end of the file; any other error means the
 				// file is truncated or corrupt and cannot be read further.

@@ -39,14 +39,14 @@ func main() {
 	fmt.Printf("%v\n", communityidByte)
 }
 ```
-There is also a [convenience function](https://godoc.org/github.com/satta/gommunityid#PcapFlowTupleSource) for parsing pcap files and automated FlowTuple generation for all supported protocols.
+There is also a [convenience function](https://godoc.org/github.com/satta/gommunityid#PcapFlowTupleSource) for parsing pcap and pcapng files and automated FlowTuple generation for all supported protocols.
 
 ## Command line interface
 
-This package builds a simple [command line tool](cmd/gommunityid.go) to calculate IDs for pcaps:
+This package builds a simple [command line tool](cmd/gommunityid.go) to calculate IDs for pcap and pcapng files:
 ```
 $ ./gommunityid pcap
-Usage: gommunityid pcap [options] <pcap-file>
+Usage: gommunityid pcap [options] <pcap-or-pcapng-file>
   -seed uint
     	seed value (default 0)
   -version uint

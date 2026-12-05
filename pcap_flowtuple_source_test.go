@@ -55,6 +55,32 @@ func writePcap(t *testing.T, frames [][]byte) string {
 	return path
 }
 
+// convertToPcapng rewrites a pcap file as pcapng and returns the new path.
+func convertToPcapng(t *testing.T, pcapFile string) string {
+	t.Helper()
+	in, err := os.Open(pcapFile)
+	require.NoError(t, err)
+	defer in.Close()
+	r, err := pcapgo.NewReader(in)
+	require.NoError(t, err)
+
+	path := filepath.Join(t.TempDir(), filepath.Base(pcapFile)+"ng")
+	out, err := os.Create(path)
+	require.NoError(t, err)
+	defer out.Close()
+	w, err := pcapgo.NewNgWriter(out, r.LinkType())
+	require.NoError(t, err)
+	for {
+		data, ci, err := r.ReadPacketData()
+		if err != nil {
+			break
+		}
+		require.NoError(t, w.WritePacket(ci, data))
+	}
+	require.NoError(t, w.Flush())
+	return path
+}
+
 func udpFrame(t *testing.T, sport, dport uint16) []byte {
 	t.Helper()
 	ip := &layers.IPv4{
@@ -85,6 +111,30 @@ func TestPcapFlowTupleSource(t *testing.T) {
 		n := countFlowTuples(t, testfile)
 		t.Logf("read %s with %d packets", testfile, n)
 		assert.Greater(t, n, 0, testfile)
+	}
+}
+
+func TestPcapFlowTupleSourcePcapng(t *testing.T) {
+	testfiles, err := filepath.Glob("testdata/*.pcap")
+	require.NoError(t, err)
+	cid := CommunityIDv1{}
+	for _, testfile := range testfiles {
+		var fromPcap []string
+		ftChan, err := PcapFlowTupleSource(testfile)
+		require.NoError(t, err)
+		for ft := range ftChan {
+			fromPcap = append(fromPcap, cid.CalcBase64(ft.FlowTuple))
+		}
+
+		var fromPcapng []string
+		ftChan, err = PcapFlowTupleSource(convertToPcapng(t, testfile))
+		require.NoError(t, err)
+		for ft := range ftChan {
+			fromPcapng = append(fromPcapng, cid.CalcBase64(ft.FlowTuple))
+		}
+
+		assert.NotEmpty(t, fromPcapng, testfile)
+		assert.Equal(t, fromPcap, fromPcapng, testfile)
 	}
 }
 

@@ -28,7 +28,7 @@ func main() {
 	case "pcap":
 		pcapCmd.Parse(os.Args[2:])
 		if len(pcapCmd.Args()) == 0 {
-			fmt.Println("Usage: gommunityid pcap [options] <pcap-file>")
+			fmt.Println("Usage: gommunityid pcap [options] <pcap-or-pcapng-file>")
 			pcapCmd.PrintDefaults()
 			os.Exit(1)
 		}
