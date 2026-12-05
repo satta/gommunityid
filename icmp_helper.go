@@ -26,8 +26,10 @@ var icmpv6PortEquivalents = map[uint8]uint8{
 	layers.ICMPv6TypeNeighborAdvertisement:               layers.ICMPv6TypeNeighborSolicitation,
 	layers.ICMPv6TypeMLDv1MulticastListenerQueryMessage:  layers.ICMPv6TypeMLDv1MulticastListenerReportMessage,
 	layers.ICMPv6TypeMLDv1MulticastListenerReportMessage: layers.ICMPv6TypeMLDv1MulticastListenerQueryMessage,
-	144: 145,
-	145: 144,
+	139: 140, // ICMP Node Information Query -> Response (RFC 4620)
+	140: 139, // ICMP Node Information Response -> Query (RFC 4620)
+	144: 145, // Home Agent Address Discovery Request -> Reply (RFC 6275)
+	145: 144, // Home Agent Address Discovery Reply -> Request (RFC 6275)
 }
 
 // GetICMPv4PortEquivalents returns ICMPv4 codes mapped back to pseudo port

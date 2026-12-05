@@ -237,3 +237,15 @@ func BenchmarkCalc(b *testing.B) {
 		}
 	})
 }
+
+func TestCommunityIDv1ICMP6NodeInformation(t *testing.T) {
+	cid := CommunityIDv1{}
+	a := net.ParseIP("fe80::1")
+	b := net.ParseIP("fe80::2")
+
+	query := MakeFlowTupleICMP6(a, b, 139, 0)
+	response := MakeFlowTupleICMP6(b, a, 140, 0)
+	assert.False(t, query.IsOneWay)
+	assert.False(t, response.IsOneWay)
+	assert.Equal(t, cid.CalcBase64(query), cid.CalcBase64(response))
+}
