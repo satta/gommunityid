@@ -145,59 +145,59 @@ func PcapFlowTupleSourceContext(ctx context.Context, file string) (<-chan PcapFl
 	return outChan, nil
 }
 
+// flowTupleFromPacket extracts the flow tuple from a decoded packet. For
+// encapsulated traffic (e.g. IP-in-IP, GRE, VXLAN), the innermost IP header
+// and the transport layer following it are used, so addresses and ports
+// always belong to the same header. Packets without an IP layer, as well as
+// packets of a port-carrying protocol whose transport header could not be
+// decoded (e.g. IP fragments), are skipped.
 func flowTupleFromPacket(packet gopacket.Packet) (FlowTuple, bool) {
-	var src, dst net.IP
-	ip4Layer := packet.Layer(layers.LayerTypeIPv4)
-	if ip4Layer != nil {
-		ip, _ := ip4Layer.(*layers.IPv4)
-		src, dst = ip.SrcIP, ip.DstIP
-	} else {
-		ip6Layer := packet.Layer(layers.LayerTypeIPv6)
-		if ip6Layer != nil {
-			ip, _ := ip6Layer.(*layers.IPv6)
-			src, dst = ip.SrcIP, ip.DstIP
-		} else {
-			// no IP layer found
-			return FlowTuple{}, false
+	var (
+		src, dst      net.IP
+		srcP, dstP    uint16
+		proto         uint8
+		haveIP        bool
+		haveTransport bool
+	)
+	for _, layer := range packet.Layers() {
+		switch l := layer.(type) {
+		case *layers.IPv4:
+			src, dst, proto = l.SrcIP, l.DstIP, uint8(l.Protocol)
+			srcP, dstP, haveIP, haveTransport = 0, 0, true, false
+		case *layers.IPv6:
+			src, dst, proto = l.SrcIP, l.DstIP, uint8(l.NextHeader)
+			if l.HopByHop != nil {
+				proto = uint8(l.HopByHop.NextHeader)
+			}
+			srcP, dstP, haveIP, haveTransport = 0, 0, true, false
+		// Skip over IPv6 extension headers (and IPsec AH, which uses the
+		// same format) to find the actual upper-layer protocol.
+		case *layers.IPv6HopByHop:
+			proto = uint8(l.NextHeader)
+		case *layers.IPv6Routing:
+			proto = uint8(l.NextHeader)
+		case *layers.IPv6Destination:
+			proto = uint8(l.NextHeader)
+		case *layers.IPv6Fragment:
+			proto = uint8(l.NextHeader)
+		case *layers.IPSecAH:
+			proto = uint8(l.NextHeader)
+		case *layers.TCP:
+			srcP, dstP, proto, haveTransport = uint16(l.SrcPort), uint16(l.DstPort), ProtoTCP, true
+		case *layers.UDP:
+			srcP, dstP, proto, haveTransport = uint16(l.SrcPort), uint16(l.DstPort), ProtoUDP, true
+		case *layers.SCTP:
+			srcP, dstP, proto, haveTransport = uint16(l.SrcPort), uint16(l.DstPort), ProtoSCTP, true
+		case *layers.ICMPv4:
+			srcP, dstP = uint16(l.TypeCode.Type()), uint16(l.TypeCode.Code())
+			proto, haveTransport = ProtoICMP, true
+		case *layers.ICMPv6:
+			srcP, dstP = uint16(l.TypeCode.Type()), uint16(l.TypeCode.Code())
+			proto, haveTransport = ProtoICMP6, true
 		}
 	}
-
-	var srcP, dstP uint16
-	var proto uint8
-
-	tcpLayer := packet.Layer(layers.LayerTypeTCP)
-	if tcpLayer != nil {
-		tcp, _ := tcpLayer.(*layers.TCP)
-		srcP, dstP = uint16(tcp.SrcPort), uint16(tcp.DstPort)
-		proto = ProtoTCP
-	}
-	udpLayer := packet.Layer(layers.LayerTypeUDP)
-	if udpLayer != nil {
-		udp, _ := udpLayer.(*layers.UDP)
-		srcP, dstP = uint16(udp.SrcPort), uint16(udp.DstPort)
-		proto = ProtoUDP
-	}
-	icmp4Layer := packet.Layer(layers.LayerTypeICMPv4)
-	if icmp4Layer != nil {
-		icmp4, _ := icmp4Layer.(*layers.ICMPv4)
-		srcP, dstP = uint16(icmp4.TypeCode.Type()), uint16(icmp4.TypeCode.Code())
-		proto = ProtoICMP
-	}
-	icmp6Layer := packet.Layer(layers.LayerTypeICMPv6)
-	if icmp6Layer != nil {
-		icmp6, _ := icmp6Layer.(*layers.ICMPv6)
-		srcP, dstP = uint16(icmp6.TypeCode.Type()), uint16(icmp6.TypeCode.Code())
-		proto = ProtoICMP6
-	}
-	sctpLayer := packet.Layer(layers.LayerTypeSCTP)
-	if sctpLayer != nil {
-		sctp, _ := sctpLayer.(*layers.SCTP)
-		srcP, dstP = uint16(sctp.SrcPort), uint16(sctp.DstPort)
-		proto = ProtoSCTP
-	}
-	if proto == 0 {
+	if !haveIP || (protoHasPorts(proto) && !haveTransport) {
 		return FlowTuple{}, false
 	}
-
 	return MakeFlowTuple(src, dst, srcP, dstP, proto), true
 }

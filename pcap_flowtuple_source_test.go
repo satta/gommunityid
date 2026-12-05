@@ -180,3 +180,94 @@ func TestPcapFlowTupleSourceContextCancel(t *testing.T) {
 		}
 	}
 }
+
+func flowTuplesFromFrames(t *testing.T, frames ...[]byte) []FlowTuple {
+	t.Helper()
+	ftChan, err := PcapFlowTupleSource(writePcap(t, frames))
+	require.NoError(t, err)
+	var fts []FlowTuple
+	for ft := range ftChan {
+		fts = append(fts, ft.FlowTuple)
+	}
+	return fts
+}
+
+func TestPcapFlowTupleSourcePortlessProtocol(t *testing.T) {
+	// RSVP (IP protocol 46) in both directions, using the addresses of a
+	// reference test vector.
+	rsvp := func(src, dst net.IP) []byte {
+		return serializePacket(t, &layers.IPv4{
+			Version: 4, TTL: 64, Protocol: 46, SrcIP: src, DstIP: dst,
+		}, gopacket.Payload([]byte{0x10, 0x01, 0x00, 0x00}))
+	}
+	a, b := net.IP{10, 1, 24, 4}, net.IP{10, 1, 12, 1}
+	fts := flowTuplesFromFrames(t, rsvp(a, b), rsvp(b, a))
+	require.Len(t, fts, 2)
+	cid := CommunityIDv1{}
+	for _, ft := range fts {
+		assert.Equal(t, uint8(46), ft.Proto)
+		assert.Equal(t, "1:/nQI4Rh/TtY3mf0R2gJFBkVlgS4=", cid.CalcBase64(ft))
+	}
+}
+
+func TestPcapFlowTupleSourceGRE(t *testing.T) {
+	// GRE with a payload type gopacket does not decode further.
+	frame := serializePacket(t, &layers.IPv4{
+		Version: 4, TTL: 64, Protocol: layers.IPProtocolGRE,
+		SrcIP: net.IP{192, 0, 2, 1}, DstIP: net.IP{192, 0, 2, 2},
+	}, &layers.GRE{Protocol: 0x88b5}, gopacket.Payload([]byte("data")))
+	fts := flowTuplesFromFrames(t, frame)
+	require.Len(t, fts, 1)
+	assert.Equal(t, uint8(47), fts[0].Proto)
+	assert.Equal(t, "192.0.2.1", fts[0].Srcip.String())
+	assert.Equal(t, uint16(0), fts[0].Srcport)
+	assert.Equal(t, uint16(0), fts[0].Dstport)
+}
+
+func TestPcapFlowTupleSourceIPv6ExtensionHeader(t *testing.T) {
+	ip := &layers.IPv6{
+		Version: 6, HopLimit: 64, NextHeader: layers.IPProtocolIPv6Destination,
+		SrcIP: net.ParseIP("2001:db8::1"), DstIP: net.ParseIP("2001:db8::2"),
+	}
+	dst := &layers.IPv6Destination{}
+	dst.NextHeader = layers.IPProtocolTCP
+	dst.Options = []*layers.IPv6DestinationOption{{OptionType: 1, OptionData: []byte{0, 0, 0, 0}}}
+	tcp := &layers.TCP{SrcPort: 40000, DstPort: 443, SYN: true, Window: 1024}
+	require.NoError(t, tcp.SetNetworkLayerForChecksum(ip))
+	fts := flowTuplesFromFrames(t, serializePacket(t, ip, dst, tcp))
+	require.Len(t, fts, 1)
+	assert.Equal(t, uint8(ProtoTCP), fts[0].Proto)
+	assert.Equal(t, uint16(40000), fts[0].Srcport)
+	assert.Equal(t, uint16(443), fts[0].Dstport)
+}
+
+func TestPcapFlowTupleSourceIPinIP(t *testing.T) {
+	outer := &layers.IPv4{
+		Version: 4, TTL: 64, Protocol: layers.IPProtocolIPv4,
+		SrcIP: net.IP{192, 0, 2, 1}, DstIP: net.IP{192, 0, 2, 2},
+	}
+	inner := &layers.IPv4{
+		Version: 4, TTL: 64, Protocol: layers.IPProtocolUDP,
+		SrcIP: net.IP{10, 0, 0, 1}, DstIP: net.IP{10, 0, 0, 2},
+	}
+	udp := &layers.UDP{SrcPort: 5353, DstPort: 53}
+	require.NoError(t, udp.SetNetworkLayerForChecksum(inner))
+	fts := flowTuplesFromFrames(t, serializePacket(t, outer, inner, udp, gopacket.Payload([]byte("x"))))
+	require.Len(t, fts, 1)
+	assert.Equal(t, uint8(ProtoUDP), fts[0].Proto)
+	assert.Equal(t, "10.0.0.1", fts[0].Srcip.String())
+	assert.Equal(t, "10.0.0.2", fts[0].Dstip.String())
+	assert.Equal(t, uint16(5353), fts[0].Srcport)
+	assert.Equal(t, uint16(53), fts[0].Dstport)
+}
+
+func TestPcapFlowTupleSourceSkipsFragments(t *testing.T) {
+	// First fragment of a UDP datagram: gopacket does not decode the
+	// transport header, so no ports are available and the packet is
+	// skipped rather than reported with bogus zero ports.
+	frame := serializePacket(t, &layers.IPv4{
+		Version: 4, TTL: 64, Protocol: layers.IPProtocolUDP, Flags: layers.IPv4MoreFragments,
+		SrcIP: net.IP{10, 0, 0, 1}, DstIP: net.IP{10, 0, 0, 2},
+	}, gopacket.Payload(make([]byte, 16)))
+	assert.Empty(t, flowTuplesFromFrames(t, frame))
+}
