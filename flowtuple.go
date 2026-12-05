@@ -17,7 +17,8 @@ type FlowTuple struct {
 
 // MakeFlowTuple returns a FlowTuple for the given set of communication
 // details: protocol, IPs (source, destination) and ports (source,
-// destination).
+// destination). Ports are ignored for protocols other than TCP, UDP, SCTP,
+// ICMP and ICMPv6; pass 0 for these.
 func MakeFlowTuple(srcip, dstip net.IP, srcport, dstport uint16, proto uint8) FlowTuple {
 	var isOneWay bool
 	if proto == ProtoICMP {
