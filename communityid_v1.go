@@ -59,8 +59,11 @@ func (cid CommunityIDv1) Hash(ft FlowTuple) hash.Hash {
 		buffer = append(buffer, v6DstAddress...)
 	}
 	buffer = append(buffer, ft.Proto, 0)
-	buffer = binary.BigEndian.AppendUint16(buffer, ft.Srcport)
-	buffer = binary.BigEndian.AppendUint16(buffer, ft.Dstport)
+	// Ports are only part of the hash input for protocols that have them.
+	if protoHasPorts(ft.Proto) {
+		buffer = binary.BigEndian.AppendUint16(buffer, ft.Srcport)
+		buffer = binary.BigEndian.AppendUint16(buffer, ft.Dstport)
+	}
 
 	h := sha1.New()
 	h.Write(buffer)

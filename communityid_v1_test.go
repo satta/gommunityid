@@ -201,6 +201,36 @@ func TestCommunityIDv1UDP(t *testing.T) {
 		MakeFlowTupleUDP)
 }
 
+// Test vectors for protocols without ports, from the pycommunityid test
+// suite and the community-id-spec baseline (RSVP, IP protocol 46).
+func TestCommunityIDv1PortlessProtocol(t *testing.T) {
+	verifyTuples(t, []testSet{
+		{
+			Srcip:       net.IPv4(10, 1, 24, 4),
+			Dstip:       net.IPv4(10, 1, 12, 1),
+			Base64Seed0: "1:/nQI4Rh/TtY3mf0R2gJFBkVlgS4=",
+			HexSeed0:    "1:fe7408e1187f4ed63799fd11da0245064565812e",
+			Base64Seed1: "1:BK3BVW3U2eemuwVQVN3zd/GULno=",
+		},
+		{
+			Srcip:       net.IPv4(10, 1, 12, 1),
+			Dstip:       net.IPv4(10, 1, 24, 4),
+			Base64Seed0: "1:/nQI4Rh/TtY3mf0R2gJFBkVlgS4=",
+			HexSeed0:    "1:fe7408e1187f4ed63799fd11da0245064565812e",
+			Base64Seed1: "1:BK3BVW3U2eemuwVQVN3zd/GULno=",
+		},
+		{
+			Srcip:       net.IPv4(1, 2, 3, 4),
+			Dstip:       net.IPv4(5, 6, 7, 8),
+			Base64Seed0: "1:ikv3kmf89luf73WPz1jOs49S768=",
+			HexSeed0:    "1:8a4bf79267fcf65b9fef758fcf58ceb38f52efaf",
+			Base64Seed1: "1:/buhqeOmaRCopOZFy9HnoJd5XW8=",
+		},
+	}, func(src, dst net.IP, sport, dport uint16) FlowTuple {
+		return MakeFlowTuple(src, dst, sport, dport, 46)
+	})
+}
+
 func BenchmarkCalc(b *testing.B) {
 	v4Tpl := FlowTuple{
 		Dstip:   net.ParseIP("1.2.3.4"),
@@ -236,4 +266,16 @@ func BenchmarkCalc(b *testing.B) {
 			cid.Calc(v6Tpl)
 		}
 	})
+}
+
+func TestCommunityIDv1ICMP6NodeInformation(t *testing.T) {
+	cid := CommunityIDv1{}
+	a := net.ParseIP("fe80::1")
+	b := net.ParseIP("fe80::2")
+
+	query := MakeFlowTupleICMP6(a, b, 139, 0)
+	response := MakeFlowTupleICMP6(b, a, 140, 0)
+	assert.False(t, query.IsOneWay)
+	assert.False(t, response.IsOneWay)
+	assert.Equal(t, cid.CalcBase64(query), cid.CalcBase64(response))
 }

@@ -31,3 +31,26 @@ func TestFlowTupleOrder(t *testing.T) {
 	tplWasInOrder := tpl.InOrder()
 	assert.Equal(t, tpl, tplWasInOrder)
 }
+
+func TestFlowTupleOrderMixedIPv4Representations(t *testing.T) {
+	a4 := net.IP{10, 0, 0, 1}
+	b4 := net.IP{10, 0, 0, 2}
+	a16 := net.ParseIP("10.0.0.1")
+	b16 := net.ParseIP("10.0.0.2")
+	assert.Len(t, a16, net.IPv6len)
+
+	cid := CommunityIDv1{}
+	expected := cid.CalcBase64(MakeFlowTupleTCP(a4, b4, 1234, 80))
+	for _, ft := range []FlowTuple{
+		MakeFlowTupleTCP(a16, b16, 1234, 80),
+		MakeFlowTupleTCP(a4, b16, 1234, 80),
+		MakeFlowTupleTCP(a16, b4, 1234, 80),
+		MakeFlowTupleTCP(b16, a4, 80, 1234),
+		MakeFlowTupleTCP(b4, a16, 80, 1234),
+	} {
+		assert.Equal(t, expected, cid.CalcBase64(ft), "%v", ft)
+	}
+
+	assert.True(t, MakeFlowTupleTCP(a4, b16, 1234, 80).IsOrdered())
+	assert.False(t, MakeFlowTupleTCP(b16, a4, 80, 1234).IsOrdered())
+}

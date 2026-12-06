@@ -41,5 +41,5 @@ jobs:
     - name: check for go vulnerabilities
       uses: Templum/govulncheck-action@main
       with:
-        go-version: 1.25.0
+        go-version: "1.26"
         vulncheck-version: latest

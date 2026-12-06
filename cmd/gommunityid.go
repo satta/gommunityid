@@ -4,12 +4,22 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"os"
 	"strconv"
 
 	"github.com/satta/gommunityid"
 )
+
+// seedFromFlag validates a seed value given on the command line. Seeds are
+// 16-bit values; larger values would otherwise silently wrap around.
+func seedFromFlag(seed uint) uint16 {
+	if seed > math.MaxUint16 {
+		log.Fatalf("seed must be between 0 and %d, got %d", math.MaxUint16, seed)
+	}
+	return uint16(seed)
+}
 
 func main() {
 	pcapCmd := flag.NewFlagSet("pcap", flag.ExitOnError)
@@ -28,7 +38,7 @@ func main() {
 	case "pcap":
 		pcapCmd.Parse(os.Args[2:])
 		if len(pcapCmd.Args()) == 0 {
-			fmt.Println("Usage: gommunityid pcap [options] <pcap-file>")
+			fmt.Println("Usage: gommunityid pcap [options] <pcap-or-pcapng-file>")
 			pcapCmd.PrintDefaults()
 			os.Exit(1)
 		}
@@ -36,7 +46,7 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		cid, err := gommunityid.GetCommunityIDByVersion(*pcapVersion, uint16(*pcapSeed))
+		cid, err := gommunityid.GetCommunityIDByVersion(*pcapVersion, seedFromFlag(*pcapSeed))
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -57,7 +67,7 @@ func main() {
 			tupleCmd.PrintDefaults()
 			os.Exit(1)
 		}
-		cid, err := gommunityid.GetCommunityIDByVersion(*tupleVersion, uint16(*tupleSeed))
+		cid, err := gommunityid.GetCommunityIDByVersion(*tupleVersion, seedFromFlag(*tupleSeed))
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -80,6 +90,10 @@ func main() {
 		proto, err := strconv.ParseUint(tupleCmd.Args()[0], 10, 8)
 		if err != nil {
 			log.Fatal(err)
+		}
+		if (proto == gommunityid.ProtoICMP || proto == gommunityid.ProtoICMP6) &&
+			(srcport > math.MaxUint8 || dstport > math.MaxUint8) {
+			log.Fatalf("ICMP type and code must be between 0 and %d", math.MaxUint8)
 		}
 		ft := gommunityid.MakeFlowTuple(srcip, dstip, uint16(srcport), uint16(dstport), uint8(proto))
 		communityid := cid.CalcBase64(ft)
