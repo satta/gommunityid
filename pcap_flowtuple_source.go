@@ -96,6 +96,19 @@ func readPacket(r packetReader) (gopacket.Packet, error) {
 // cannot be read for some reason, an error is returned as well
 // accordingly.
 //
+// Packets of every IP protocol are reported; for protocols other than TCP,
+// UDP, SCTP, ICMP and ICMPv6, ports are 0 and not part of the ID. Packets
+// without an IP layer, and packets whose transport header cannot be decoded
+// (e.g. IP fragments), are skipped.
+//
+// For encapsulated traffic (IP-in-IP, 6in4, GRE, VXLAN, Geneve, ...), the
+// tuple is taken from the innermost IP header and the transport header
+// following it, so the ID identifies the tunnelled flow, not the tunnel.
+// The Community ID specification leaves encapsulation undefined; this
+// matches what Zeek and Suricata report for the inner connection/flow of a
+// decapsulated tunnel. Unlike those tools, no separate tuple is emitted
+// for the outer tunnel flow.
+//
 // The channel must be drained completely, otherwise the reading goroutine
 // and the underlying file are leaked. Use PcapFlowTupleSourceContext to be
 // able to stop reading early.

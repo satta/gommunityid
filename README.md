@@ -41,6 +41,10 @@ func main() {
 ```
 There is also a [convenience function](https://godoc.org/github.com/satta/gommunityid#PcapFlowTupleSource) for parsing pcap and pcapng files and automated FlowTuple generation for all supported protocols.
 
+### Encapsulated traffic
+
+The Community ID specification does not define how to handle nested or encapsulated traffic (IP-in-IP, GRE, VXLAN, etc.). For such packets, the pcap source uses the innermost IP header together with the transport header following it, so the resulting ID identifies the tunnelled flow rather than the tunnel itself. This is consistent with Zeek and Suricata, which track the decapsulated inner traffic as connections/flows of their own and compute the community ID from the inner tuple. Note that, unlike these tools, the pcap source does not additionally emit a tuple for the outer tunnel flow. If you need the outer flow, build the `FlowTuple` yourself from the outer headers.
+
 ## Command line interface
 
 This package builds a simple [command line tool](cmd/gommunityid.go) to calculate IDs for pcap and pcapng files:
